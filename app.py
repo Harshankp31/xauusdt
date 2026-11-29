@@ -166,4 +166,63 @@ def run_xau_5y_sim(df, lb, tol, partial_mode, start_bal, q_size):
           hit_tp2 = (h[i] >= tp2) if side == "BUY" else (l[i] <= tp2)
           if hit_tp2:
             pts_val = 0.5 * (TG_PTS * 0.5) + 0.5 * TG_PTS
-            bal = add_row(logs, bal, dt_lbls[i], side,
+            bal = add_row(logs, bal, dt_lbls[i], side, entry_px, sl, "FULL_TP", pts_val, q_size)
+            in_p = False
+          elif hit_be:
+            pts_val = 0.5 * (TG_PTS * 0.5)
+            bal = add_row(logs, bal, dt_lbls[i], side, entry_px, sl, "HALF_TP_BE", pts_val, q_size)
+            in_p = False
+      continue
+
+    if sl_cnt >= MAX_SL_DAY:
+      continue
+    up_f = h1_map.get(h1k[i])
+    if up_f is None:
+      continue
+    s_side, s_px, s_sl, s_dist = sig_15m_51ema(i, up_f, o, h, l, c, ema51, lb, tol)
+    if s_side == "BUY":
+      in_p, side, entry_px, sl, sl_dist, got_half = True, "BUY", s_px, s_sl, s_dist, False
+      tp1, tp2 = s_px + (TG_PTS * 0.5), s_px + TG_PTS
+      e_day = days[i]
+    elif s_side == "SELL":
+      in_p, side, entry_px, sl, sl_dist, got_half = True, "SELL", s_px, s_sl, s_dist, False
+      tp1, tp2 = s_px - (TG_PTS * 0.5), s_px - TG_PTS
+      e_day = days[i]
+
+  res = pd.DataFrame(logs)
+  if not res.empty:
+    res["Year"] = res["DateTime"].str.slice(0, 4)
+  return res, bal
+
+
+if run_btn:
+  df, src = load_5y_xau_data(int(years_opt))
+  res_df, end_bal = run_xau_5y_sim(
+      df, int(lookback), int(ema_tol), use_50_50, cap_start, lot_size
+  )
+  st.caption(f"Source: {src} | 15m Candles: {len(df)} | SL Cap: {MAX_SL_CAP} pts | Target: {TG_PTS} pts")
+  if res_df.empty:
+    st.warning("Aa 5-year backtest ma 0 trades malya.")
+    st.stop()
+
+  win_cnt = int((res_df["Pts"] > 0).sum())
+  c1, c2, c3, c4 = st.columns(4)
+  c1.metric("Total Trades", len(res_df))
+  c2.metric("Win Rate %", round(win_cnt / len(res_df) * 100, 1))
+  c3.metric("Net Points", round(float(res_df["Pts"].sum()), 1))
+  c4.metric("Final Balance ($)", round(end_bal, 2))
+
+  yr_rows = []
+  for yr, grp in res_df.groupby("Year"):
+    w = int((grp["Pts"] > 0).sum())
+    yr_rows.append({
+        "Year": yr,
+        "Trades": len(grp),
+        "Win %": round(w / len(grp) * 100, 1),
+        "Net Pts": round(float(grp["Pts"].sum()), 1),
+    })
+  st.subheader("Year-wise Summary (XAUUSD)")
+  st.dataframe(pd.DataFrame(yr_rows), hide_index=True, use_container_width=True)
+
+  st.subheader("Recent Trade Log")
+  st.dataframe(res_df.drop(columns=["Year"]).tail(50), hide_index=True, use_container_width=True)
